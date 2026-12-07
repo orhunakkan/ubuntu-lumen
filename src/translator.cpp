@@ -1,51 +1,53 @@
 #include "translator.h"
 
-#include <QDir>
 #include <QFile>
-#include <QFileInfo>
-#include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocale>
 #include <QRegularExpression>
 
-Translator::Translator(const QString &languageFile, const QString &catalogDirectory, QObject *parent)
+Translator::Translator(const QString &language, const QString &catalogDirectory, QObject *parent)
     : QTranslator(parent),
-      m_languageFile(languageFile.isEmpty() ? QDir::homePath() + "/.config/omarchy/language" : languageFile),
-      m_catalogDirectory(catalogDirectory) {
-    m_debounce.setSingleShot(true);
-    m_debounce.setInterval(80);
-    connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this] { m_debounce.start(); });
-    connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, [this] { m_debounce.start(); });
-    connect(&m_debounce, &QTimer::timeout, this, &Translator::reload);
-    reload();
+      m_language(normalizeLanguage(language.isEmpty() ? QLocale::system().name() : language)) {
+    // English first (it carries the plural forms of counted strings), then
+    // the base language and the regional file over it (pt, then pt-BR), so a
+    // missing string falls back toward English one step at a time.
+    QStringList codes{"en", m_language.section('-', 0, 0), m_language};
+    codes.removeDuplicates();
+    for (const auto &code : codes) {
+        QFile catalog(catalogDirectory + "/" + code + ".json");
+        if (!catalog.open(QIODevice::ReadOnly))
+            continue;
+        const QJsonObject object = QJsonDocument::fromJson(catalog.readAll()).object();
+        for (auto it = object.begin(); it != object.end(); ++it)
+            if ((it.value().isString() && !it.value().toString().isEmpty()) || it.value().isObject())
+                m_strings.insert(it.key(), it.value());
+    }
 }
 
-// One registry code on the first line; anything else, or no file, is English.
-QString Translator::readLanguage(const QString &path) {
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly))
-        return "en";
-    const QString code = QString::fromUtf8(file.readLine()).trimmed();
+QString Translator::normalizeLanguage(const QString &name) {
+    QString code = name.section('.', 0, 0).section('@', 0, 0);
+    code.replace('_', '-');
     static const QRegularExpression valid("^[a-z]{2,3}(-[A-Za-z]{2})?$");
     return valid.match(code).hasMatch() ? code : "en";
 }
 
-// CLDR cardinal plural categories for whole counts, for Omarchy's languages
-// (the same rules as Omarchy's shell/Commons/Plural.js).
+// CLDR cardinal plural categories for whole counts. A regional language
+// ("ru-RU") follows its base language's rules unless it has its own (pt-BR).
 QString Translator::pluralCategory(const QString &language, long long count) {
     const long long n = count < 0 ? -count : count, n10 = n % 10, n100 = n % 100;
     const bool millions = n != 0 && n % 1000000 == 0;
     const bool teens = n100 >= 12 && n100 <= 14;
-    const QString code = language;
+    const QString code = language.section('-', 0, 0);
     auto in = [&](std::initializer_list<const char *> codes) {
-        for (const char *c : codes) if (code == QLatin1String(c)) return true;
+        for (const char *c : codes)
+            if (language == QLatin1String(c) || code == QLatin1String(c)) return true;
         return false;
     };
-    if (in({"ja", "ko", "zh-CN", "zh-TW", "th", "vi", "id", "ms"})) return "other";
+    if (in({"ja", "ko", "zh", "th", "vi", "id", "ms"})) return "other";
     if (in({"hi", "bn", "fa", "si"})) return n <= 1 ? "one" : "other";
     if (in({"fr", "pt-BR"})) return n <= 1 ? "one" : millions ? "many" : "other";
-    if (in({"ca", "es-MX", "it", "pt"})) return n == 1 ? "one" : millions ? "many" : "other";
+    if (in({"ca", "es", "it", "pt"})) return n == 1 ? "one" : millions ? "many" : "other";
     if (code == "fil") return (n10 == 4 || n10 == 6 || n10 == 9) ? "other" : "one";
     if (code == "is") return n10 == 1 && n100 != 11 ? "one" : "other";
     if (in({"cs", "sk"})) return n == 1 ? "one" : n >= 2 && n <= 4 ? "few" : "other";
@@ -65,20 +67,6 @@ QString Translator::pluralCategory(const QString &language, long long count) {
     return n == 1 ? "one" : "other";
 }
 
-// The locale Omarchy formats this language with, from its registry, so the
-// app's numbers and dates match the desktop's (Arabic there uses Western
-// digits); without Omarchy, Qt's own locale for the code.
-QLocale Translator::formatLocale(const QString &language) {
-    QFile registry(qEnvironmentVariable("OMARCHY_PATH") + "/default/i18n/locales.json");
-    if (registry.open(QIODevice::ReadOnly)) {
-        const QString name = QJsonDocument::fromJson(registry.readAll()).object()
-                                 .value(language).toObject().value("formatLocale").toString();
-        if (!name.isEmpty())
-            return QLocale(name);
-    }
-    return QLocale(language);
-}
-
 QString Translator::translate(const char *, const char *sourceText, const char *, int n) const {
     // A null string tells Qt there is no translation, so it shows the English.
     const QJsonValue value = m_strings.value(QString::fromUtf8(sourceText));
@@ -90,48 +78,4 @@ QString Translator::translate(const char *, const char *sourceText, const char *
         return form.isEmpty() ? forms.value("other").toString() : form;
     }
     return {};
-}
-
-void Translator::reload() {
-    const auto paths = m_watcher.files() + m_watcher.directories();
-    if (!paths.isEmpty())
-        m_watcher.removePaths(paths);
-
-    // omarchy-language replaces the file, which drops it from the watch, and a
-    // first pick creates it; watch its directory too and re-arm every time.
-    const QString directory = QFileInfo(m_languageFile).absolutePath();
-    if (QFileInfo::exists(directory))
-        m_watcher.addPath(directory);
-    if (QFileInfo::exists(m_languageFile))
-        m_watcher.addPath(m_languageFile);
-
-    // Catalogs are compiled in, so only a different language needs a reload.
-    const QString language = readLanguage(m_languageFile);
-    if (language == m_language)
-        return;
-
-    // English first (it carries the plural forms of counted strings), then
-    // the base language and the regional file over it (pt, then pt-BR), so a
-    // missing string falls back toward English one step at a time.
-    QHash<QString, QJsonValue> strings;
-    QStringList codes{"en", language.section('-', 0, 0), language};
-    codes.removeDuplicates();
-    for (const auto &code : codes) {
-        QFile catalog(m_catalogDirectory + "/" + code + ".json");
-        if (!catalog.open(QIODevice::ReadOnly))
-            continue;
-        const QJsonObject object = QJsonDocument::fromJson(catalog.readAll()).object();
-        for (auto it = object.begin(); it != object.end(); ++it)
-            if ((it.value().isString() && !it.value().toString().isEmpty()) || it.value().isObject())
-                strings.insert(it.key(), it.value());
-    }
-
-    m_language = language;
-    m_strings = strings;
-    // Dates, numbers, and Qt's own day and month names follow the language
-    // too, and right-to-left languages mirror the window.
-    const QLocale locale = formatLocale(language);
-    QLocale::setDefault(locale);
-    QGuiApplication::setLayoutDirection(locale.textDirection());
-    emit changed();
 }

@@ -2,8 +2,6 @@
 
 #include <QDir>
 #include <QFile>
-#include <QJsonArray>
-#include <QJsonDocument>
 #include <QStringList>
 
 namespace {
@@ -14,10 +12,6 @@ QString readLine(const QString &path) {
         return {};
     return QString::fromUtf8(file.readLine()).trimmed();
 }
-
-// Nerd Font glyphs, which the Omarchy bar's font has.
-const QString kMouseGlyph = QString::fromUtf8("\U000F037D");     // nf-md-mouse
-const QString kChargingGlyph = QString::fromUtf8("\U000F0084");  // nf-md-battery_charging
 
 }
 
@@ -69,31 +63,6 @@ QList<BatteryInfo> Batteries::read(const QString &rootPath) {
         batteries << battery;
     }
     return batteries;
-}
-
-QJsonObject Batteries::barOutput(const QList<BatteryInfo> &batteries) {
-    QStringList parts, tooltip;
-    bool low = false;
-    for (const BatteryInfo &b : batteries) {
-        if (!b.online || b.capacity < 0) {
-            tooltip << QString("%1: not connected").arg(b.displayName());
-            continue;
-        }
-        parts << QString("%1 %2%").arg(b.charging() ? kChargingGlyph : kMouseGlyph).arg(b.capacity);
-        tooltip << QString("%1: %2%, %3").arg(b.displayName()).arg(b.capacity).arg(b.status.toLower());
-        low = low || (b.capacity <= kLow && !b.charging());
-    }
-    QJsonObject out{{"text", parts.join("  ")}, {"tooltip", tooltip.join('\n')}};
-    if (low)
-        out.insert("class", "active");
-    return out;
-}
-
-QString Batteries::barLine(const QList<BatteryInfo> &batteries) {
-    const QJsonObject out = barOutput(batteries);
-    if (out.value("text").toString().isEmpty())
-        return {};
-    return QString::fromUtf8(QJsonDocument(out).toJson(QJsonDocument::Compact));
 }
 
 int Batteries::alertLevel(const BatteryInfo &b, int lastLevel, QString *title, QString *body) {

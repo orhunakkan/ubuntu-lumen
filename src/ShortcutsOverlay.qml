@@ -12,7 +12,7 @@ Rectangle {
 
     readonly property var rows: [
         ["Space", qsTr("Turn the lights on or off")],
-        ["T", qsTr("Follow the theme's color")],
+        ["A", qsTr("Follow the accent color")],
         ["[ ]", qsTr("Previous or next device")],
         ["1 – 7", qsTr("Pick an effect, in the order shown")],
         ["← →", qsTr("Brightness down or up")],

@@ -1,0 +1,5 @@
+# Lumen: let the logged-in user reach the HID++ interfaces of the Logitech
+# devices it lights, the G515 RAPID TKL keyboard (c363) and the Yeti Orb
+# microphone (0ad5). The motherboard controller is covered by the rule that
+# ships with liquidctl.
+ACTION!="remove", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="c363|0ad5", TAG+="uaccess"

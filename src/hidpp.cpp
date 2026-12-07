@@ -83,7 +83,7 @@ bool HidppLight::open(const QString &path, QString *error) {
     m_fd = ::open(QFile::encodeName(path).constData(), O_RDWR | O_CLOEXEC);
     if (m_fd < 0) {
         *error = errno == EACCES
-            ? QObject::tr("No permission to open %1. Solaar's udev rule grants it; unplug and replug the device.").arg(path)
+            ? QObject::tr("No permission to open %1. Lumen's udev rule grants it; unplug and replug the device.").arg(path)
             : QObject::tr("Couldn't open %1: %2").arg(path, QString::fromLocal8Bit(std::strerror(errno)));
         return false;
     }

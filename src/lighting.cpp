@@ -57,15 +57,15 @@ void LightState::read(const QJsonObject &json) {
     followTheme = json.value("followTheme").toBool(followTheme);
 }
 
-Lighting::Lighting(const QString &statePath, const QString &themeDirectory, const QString &liquidctl,
+Lighting::Lighting(const QString &statePath, const QString &gsettings, const QString &liquidctl,
                    QObject *parent)
     : QObject(parent),
       m_statePath(statePath.isEmpty() ? defaultStatePath() : statePath),
-      m_themeDirectory(themeDirectory.isEmpty() ? Theme::defaultDirectory() : themeDirectory),
+      m_gsettings(gsettings.isEmpty() ? Theme::findGsettings() : gsettings),
       m_liquidctl(liquidctl.isEmpty() ? QStandardPaths::findExecutable("liquidctl") : liquidctl),
       // Tests point this at a fake sysfs so they never reach real devices.
       m_hidrawRoot(qEnvironmentVariable("LUMEN_HIDRAW_ROOT", "/sys/class/hidraw")) {
-    m_themeColor = Theme::readLightColor(m_themeDirectory);
+    m_themeColor = Theme::readAccent(m_gsettings);
     for (const QString &id : kDevices) {
         LightState state;
         state.color = m_themeColor;
@@ -86,7 +86,7 @@ Lighting::Lighting(const QString &statePath, const QString &themeDirectory, cons
         }
     });
 
-    // The CLI and the hooks change the state file too; an open window follows
+    // The CLI and `lumen sync` change the state file too; an open window follows
     // them. Saving replaces the file, so the directory is watched as well and
     // the watch is re-armed after every change.
     m_reload.setSingleShot(true);
@@ -328,7 +328,7 @@ void Lighting::setBrightness(int brightness) {
 
 void Lighting::setFollowTheme(bool follow) {
     if (follow)
-        m_themeColor = Theme::readLightColor(m_themeDirectory);
+        m_themeColor = Theme::readAccent(m_gsettings);
     change([follow](LightState &s) {
         s.followTheme = follow;
         if (follow && !modeTakesColor(s.mode))
@@ -336,10 +336,10 @@ void Lighting::setFollowTheme(bool follow) {
     });
 }
 
-// Only re-reads the theme. The theme-set hook is what puts a new theme's color
-// on the devices, so an open window never writes it a second time.
+// Only re-reads the accent. `lumen sync` is what puts a new accent on the
+// devices, so an open window never writes it a second time.
 void Lighting::refreshTheme() {
-    const QString color = Theme::readLightColor(m_themeDirectory);
+    const QString color = Theme::readAccent(m_gsettings);
     if (color == m_themeColor) return;
     m_themeColor = color;
     emit stateChanged();
@@ -347,7 +347,7 @@ void Lighting::refreshTheme() {
 
 QString Lighting::missingLiquidctl() const {
     return tr("liquidctl isn't installed, and Lumen needs it to reach the controller. "
-              "Install it with: omarchy pkg add liquidctl");
+              "Install it with: sudo apt install liquidctl");
 }
 
 QString Lighting::describeFailure(const QByteArray &standardError) const {

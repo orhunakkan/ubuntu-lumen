@@ -10,7 +10,6 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
-#include <QStandardPaths>
 #include <QSaveFile>
 #include <QTextStream>
 
@@ -26,31 +25,23 @@ QTextStream &err() {
     return stream;
 }
 
-QString defaultHooksDirectory() {
-    return QDir::homePath() + "/.config/omarchy/hooks";
+// Runs systemctl --user and says why when it fails.
+bool systemctl(const QStringList &arguments, QString *error) {
+    QProcess process;
+    process.start("systemctl", QStringList{"--user"} + arguments);
+    if (!process.waitForFinished(15000) || process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
+        const QString reason = QString::fromUtf8(process.readAllStandardError()).trimmed();
+        *error = "systemctl failed: " + (reason.isEmpty() ? process.errorString() : reason);
+        return false;
+    }
+    return true;
 }
 
-// Hooks run in a fresh shell, so they guard against lumen having been removed
-// and never fail the theme switch or the boot they ride along with.
-const char *kThemeHook =
-    "#!/bin/sh\n"
-    "# Installed by `lumen hooks install`: the lights follow the new theme.\n"
-    "command -v lumen >/dev/null 2>&1 && lumen apply --if-following --quiet\n"
-    "exit 0\n";
-
-const char *kBootHook =
-    "#!/bin/sh\n"
-    "# Installed by `lumen hooks install`: the devices forget their colors on a\n"
-    "# cold boot, so put the saved ones back once the desktop is up.\n"
-    "command -v lumen >/dev/null 2>&1 && lumen apply --init --quiet\n"
-    "exit 0\n";
-
-// The bar module Lumen adds: the mouse battery, refreshed every minute,
-// opening Lumen when clicked.
-const char *kBarModuleId = "lumen.battery";
-
-QString shellConfigPath() {
-    return qEnvironmentVariable("LUMEN_SHELL_JSON", QDir::homePath() + "/.config/omarchy/shell.json");
+// Turns one of the user services that ship with the package on or off. The
+// package may have just been installed, so systemd re-reads its units first.
+bool setUserUnit(const QString &unit, bool on, QString *error) {
+    return systemctl({"daemon-reload"}, error)
+        && systemctl({on ? "enable" : "disable", "--now", unit}, error);
 }
 
 QString alertStatePath() {
@@ -75,7 +66,7 @@ QString describe(const Lighting &lighting, const QString &id) {
     if (mode != state.mode)
         s << " (for " << state.mode << ")";
     if (Lighting::modeTakesColor(mode))
-        s << " " << lighting.baseColor(state) << (state.followTheme ? " (theme)" : "");
+        s << " " << lighting.baseColor(state) << (state.followTheme ? " (accent)" : "");
     if (Lighting::modeTakesSpeed(mode))
         s << ", speed " << state.speed;
     s << ", brightness " << state.brightness << "%";
@@ -99,62 +90,18 @@ QString Cli::usage() {
         "                             wave, ripple (devices without one use the nearest)\n"
         "  speed <speed>              slowest, slower, normal, faster, fastest, ludicrous\n"
         "  brightness <0-100>         Dim the lights\n"
-        "  theme [on|off]             Follow the Omarchy theme's color (default: on)\n"
+        "  accent [on|off]            Follow Ubuntu's accent color (default: on)\n"
         "  apply [--init]             Put the saved state back on the devices\n"
         "  release                    Hand Logitech lighting back to the device firmware\n"
-        "  hooks install|uninstall    Follow theme changes, restore after boot and suspend\n"
+        "  sync on|off                Restore after login and suspend, follow the accent\n"
         "\n"
         "  battery                    Show wireless device batteries (the mouse)\n"
-        "  battery --bar              The same, as JSON for an Omarchy bar module\n"
         "  battery check              Notify if a battery is low (run by the alert timer)\n"
         "  battery alerts on|off      Low-battery notifications, checked every 5 minutes\n"
-        "  battery bar on|off         Show the mouse battery in the Omarchy bar\n"
         "\n"
         "Without --device, a command changes every device. --device takes a\n"
         "comma-separated list and can repeat.\n"
         "Options: --json for machine-readable output, --quiet for none.\n");
-}
-
-bool Cli::setBarWidget(const QString &shellJson, bool on, QString *error) {
-    if (!QFileInfo::exists(shellJson)) {
-        *error = QString("%1 doesn't exist, so there's no bar layout to add to.").arg(shellJson);
-        return false;
-    }
-    const QString jq = QStandardPaths::findExecutable("jq");
-    if (jq.isEmpty()) {
-        *error = "jq isn't installed; Lumen uses it to edit the bar layout without reformatting it.";
-        return false;
-    }
-    // jq keeps the file's key order and layout, so only the one entry changes.
-    const QString module = QString(R"({"id":"%1","type":"command","exec":"lumen battery --bar",)"
-                                   R"("interval":60,"tooltip":"Mouse battery","onClick":"lumen open"})").arg(kBarModuleId);
-    const QString filter = on
-        ? QString(R"(if (.bar.layout.right | type) != "array" then error("no bar.layout.right in shell.json")
-                     elif any(.bar.layout[][]; .id == $id) then .
-                     else (.bar.layout.right | map(.id) | index("omarchy.bluetooth")) as $i
-                          | .bar.layout.right |= (if $i == null then . + [$m] else .[:$i] + [$m] + .[$i:] end)
-                     end)")
-        : QString(R"(if (.bar.layout | type) != "object" then .
-                     else .bar.layout |= with_entries(.value |= (if type == "array" then map(select(.id != $id)) else . end))
-                     end)");
-    QProcess process;
-    process.start(jq, {"--arg", "id", kBarModuleId, "--argjson", "m", module, filter, shellJson});
-    if (!process.waitForFinished(10000) || process.exitCode() != 0) {
-        *error = "Couldn't edit " + shellJson + ": " + QString::fromUtf8(process.readAllStandardError()).trimmed();
-        return false;
-    }
-    const QByteArray updated = process.readAllStandardOutput();
-    QFile current(shellJson);
-    if (current.open(QIODevice::ReadOnly) && current.readAll() == updated)
-        return true;  // already as asked
-    current.close();
-    // The shell reloads shell.json when it changes; write it in one step.
-    QSaveFile file(shellJson);
-    if (!file.open(QIODevice::WriteOnly) || file.write(updated) < 0 || !file.commit()) {
-        *error = QString("Couldn't write %1: %2").arg(shellJson, file.errorString());
-        return false;
-    }
-    return true;
 }
 
 int Cli::checkBatteries(const QString &statePath, bool quiet) {
@@ -188,42 +135,8 @@ int Cli::checkBatteries(const QString &statePath, bool quiet) {
     return 0;
 }
 
-QStringList Cli::hookPaths(const QString &hooksDirectory) {
-    return {hooksDirectory + "/theme-set.d/50-lumen", hooksDirectory + "/post-boot.d/50-lumen"};
-}
-
-bool Cli::installHooks(const QString &hooksDirectory, QString *error) {
-    if (!QFileInfo(hooksDirectory).isDir()) {
-        *error = QString("Omarchy's hooks directory %1 doesn't exist.").arg(hooksDirectory);
-        return false;
-    }
-    const QStringList paths = hookPaths(hooksDirectory);
-    const QList<const char *> bodies{kThemeHook, kBootHook};
-    for (int i = 0; i < paths.size(); ++i) {
-        QDir().mkpath(QFileInfo(paths[i]).absolutePath());
-        QSaveFile file(paths[i]);
-        if (!file.open(QIODevice::WriteOnly) || file.write(bodies[i]) < 0 || !file.commit()) {
-            *error = QString("Couldn't write %1: %2").arg(paths[i], file.errorString());
-            return false;
-        }
-        QFile::setPermissions(paths[i], QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner |
-                                            QFile::ReadGroup | QFile::ExeGroup | QFile::ReadOther | QFile::ExeOther);
-    }
-    return true;
-}
-
-bool Cli::uninstallHooks(const QString &hooksDirectory, QString *error) {
-    for (const QString &path : hookPaths(hooksDirectory)) {
-        if (QFileInfo::exists(path) && !QFile::remove(path)) {
-            *error = QString("Couldn't remove %1").arg(path);
-            return false;
-        }
-    }
-    return true;
-}
-
-int Cli::run(const QStringList &arguments, const QString &statePath, const QString &themeDirectory,
-             const QString &liquidctl, const QString &hooksDirectory) {
+int Cli::run(const QStringList &arguments, const QString &statePath, const QString &gsettings,
+             const QString &liquidctl) {
     QStringList args = arguments;
     const bool json = args.removeAll("--json") > 0;
     const bool quiet = args.removeAll("--quiet") > 0;
@@ -279,43 +192,29 @@ int Cli::run(const QStringList &arguments, const QString &statePath, const QStri
         return command.isEmpty() ? 1 : 0;
     }
     if (command == "--version" || command == "version") {
-        out() << "lumen 0.3.2\n";
+        out() << "lumen " LUMEN_VERSION "\n";
         return 0;
     }
 
-    if (command == "hooks") {
-        const QString directory = hooksDirectory.isEmpty() ? defaultHooksDirectory() : hooksDirectory;
+    if (command == "sync") {
+        if (value != "on" && value != "off")
+            return fail("Use `lumen sync on` or `lumen sync off`.");
         QString error;
-        if (value == "install" ? !installHooks(directory, &error)
-            : value == "uninstall" ? !uninstallHooks(directory, &error)
-            : (error = "Use `lumen hooks install` or `lumen hooks uninstall`.", true))
+        if (!setUserUnit("lumen-sync.service", value == "on", &error))
             return fail(error);
-        // Omarchy has no resume hook, so the package ships a user service that
-        // watches logind and restores the lights after suspend.
-        QProcess systemctl;
-        systemctl.start("systemctl", {"--user", value == "install" ? "enable" : "disable", "--now",
-                                      "lumen-resume.service"});
-        if (!systemctl.waitForFinished(15000) || systemctl.exitCode() != 0)
-            return fail("systemctl failed: " + QString::fromUtf8(systemctl.readAllStandardError()).trimmed());
-        const QStringList paths = hookPaths(directory);
         if (json)
-            out() << QJsonDocument(QJsonObject{{"ok", true}, {"hooks", QJsonArray::fromStringList(paths)}})
-                         .toJson(QJsonDocument::Compact) << "\n";
+            out() << QJsonDocument(QJsonObject{{"ok", true}, {"sync", value == "on"}}).toJson(QJsonDocument::Compact) << "\n";
         else if (!quiet)
-            out() << (value == "install" ? "Installed " : "Removed ") << paths.join(" and ") << "\n";
+            out() << (value == "on" ? "The lights now come back at login and after suspend, and follow the accent color.\n"
+                                    : "The lights no longer come back by themselves or follow the accent color.\n");
         return 0;
     }
 
     if (command == "battery") {
-        const bool barOutput = args.removeAll("--bar") > 0;
         const QString action = args.value(1), state = args.value(2);
         if (action.isEmpty()) {
             const QList<BatteryInfo> batteries = Batteries::read();
-            if (barOutput) {
-                const QString line = Batteries::barLine(batteries);
-                if (!line.isEmpty())
-                    out() << line << "\n";
-            } else if (json) {
+            if (json) {
                 QJsonArray list;
                 for (const BatteryInfo &b : batteries)
                     list << b.toJson();
@@ -330,33 +229,22 @@ int Cli::run(const QStringList &arguments, const QString &statePath, const QStri
         }
         if (action == "check")
             return checkBatteries(alertStatePath(), quiet);
-        if ((action == "alerts" || action == "bar") && state != "on" && state != "off")
-            return fail(QString("Use `lumen battery %1 on` or `lumen battery %1 off`.").arg(action));
         if (action == "alerts") {
+            if (state != "on" && state != "off")
+                return fail("Use `lumen battery alerts on` or `lumen battery alerts off`.");
             // The timer and its service ship with the package.
-            const QStringList systemctl = state == "on" ? QStringList{"--user", "enable", "--now", "lumen-battery.timer"}
-                                                        : QStringList{"--user", "disable", "--now", "lumen-battery.timer"};
-            QProcess process;
-            process.start("systemctl", systemctl);
-            if (!process.waitForFinished(15000) || process.exitCode() != 0)
-                return fail("systemctl failed: " + QString::fromUtf8(process.readAllStandardError()).trimmed());
+            QString error;
+            if (!setUserUnit("lumen-battery.timer", state == "on", &error))
+                return fail(error);
             if (!quiet)
                 out() << (state == "on" ? "Low-battery alerts are on: checked every 5 minutes, at 15% and 5%.\n"
                                         : "Low-battery alerts are off.\n");
             return 0;
         }
-        if (action == "bar") {
-            QString error;
-            if (!setBarWidget(shellConfigPath(), state == "on", &error))
-                return fail(error);
-            if (!quiet)
-                out() << (state == "on" ? "The mouse battery is on the bar.\n" : "The mouse battery is off the bar.\n");
-            return 0;
-        }
         return fail(QString("Unknown battery command \"%1\". Run `lumen help`.").arg(action));
     }
 
-    Lighting lighting(statePath, themeDirectory, liquidctl);
+    Lighting lighting(statePath, gsettings, liquidctl);
 
     // Prints each device's state; "not connected" for the ones that weren't there.
     auto report = [&](const QStringList &missing) {
@@ -457,17 +345,17 @@ int Cli::run(const QStringList &arguments, const QString &statePath, const QStri
         if (!number || brightness < 0 || brightness > 100)
             return fail("Give a brightness from 0 to 100.");
         forEach([&] { lighting.setBrightness(brightness); lighting.setOn(true); });
-    } else if (command == "theme") {
+    } else if (command == "accent" || command == "theme") {
         if (!value.isEmpty() && value != "on" && value != "off")
-            return fail("Use `lumen theme on` or `lumen theme off`.");
+            return fail("Use `lumen accent on` or `lumen accent off`.");
         forEach([&] {
             lighting.setFollowTheme(value != "off");
             if (value != "off")
                 lighting.setOn(true);
         });
     } else if (command == "apply") {
-        // The theme hook asks for this: a new theme only changes devices that
-        // are on and following the theme with an effect that shows a color.
+        // `lumen sync` asks for this when the accent changes: only devices that
+        // are on and following it with an effect that shows a color change.
         if (ifFollowing) {
             QStringList following;
             for (const QString &id : ids) {

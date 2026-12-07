@@ -20,7 +20,7 @@ class HidppLight;
 struct LightState {
     bool on = true;
     QString mode = "fixed";
-    QString color = "#ffd60a";
+    QString color = "#e95420";
     QString speed = "normal";
     int brightness = 100;
     bool followTheme = true;
@@ -34,8 +34,8 @@ struct LightState {
 // to them. The motherboard strip is Gigabyte's RGB Fusion 2.0 USB controller,
 // driven through liquidctl; the G515 keyboard and the Yeti Orb microphone are
 // written directly over HID++. Every change is saved to
-// ~/.config/lumen/state.json first, so the CLI, the GUI, and the hooks agree
-// on what each device should show and can put it back after a reboot.
+// ~/.config/lumen/state.json first, so the CLI, the GUI, and `lumen sync`
+// agree on what each device should show and can put it back after a reboot.
 //
 // The properties describe the target: one device, or "all", which shows the
 // motherboard's state and changes every device at once.
@@ -56,7 +56,7 @@ class Lighting : public QObject {
     Q_PROPERTY(QStringList speeds READ speeds CONSTANT)
 
 public:
-    explicit Lighting(const QString &statePath = {}, const QString &themeDirectory = {},
+    explicit Lighting(const QString &statePath = {}, const QString &gsettings = {},
                       const QString &liquidctl = {}, QObject *parent = nullptr);
     ~Lighting() override;
 
@@ -157,13 +157,13 @@ private:
     void flush();
 
     QString m_statePath;
-    QString m_themeDirectory;
+    QString m_gsettings;
     QString m_liquidctl;
     QString m_hidrawRoot;
 
     QMap<QString, LightState> m_states;
     QString m_target = "all";
-    QString m_themeColor = "#ffd60a";
+    QString m_themeColor = "#e95420";
 
     QHash<QString, QString> m_errors;
     QHash<QString, bool> m_found;

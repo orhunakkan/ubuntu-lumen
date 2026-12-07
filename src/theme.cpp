@@ -1,146 +1,92 @@
-// Theme watching follows Omacut (MIT, David Heinemeier Hansson).
 #include "theme.h"
 
-#include <QColor>
-#include <QDir>
-#include <QFile>
-#include <QFileInfo>
-#include <QJsonDocument>
-#include <QJsonObject>
-#include <QRegularExpression>
 #include <QStandardPaths>
-#include <cmath>
 
-Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl)
+namespace {
+
+// Yaru's selection color for each accent, the hue Ubuntu shows it in.
+struct Accent {
+    const char *name;
+    const char *color;
+};
+constexpr Accent kAccents[] = {
+    {"red", "#da3450"},    {"orange", "#e95420"}, {"yellow", "#a86800"}, {"green", "#4b8501"},
+    {"teal", "#308280"},   {"blue", "#0073e5"},   {"purple", "#7764d8"}, {"pink", "#b34cb3"},
+    {"brown", "#927050"},  {"slate", "#657b69"},
+};
+constexpr const char *kDefaultAccent = "#e95420";
+
+const char *kSchema = "org.gnome.desktop.interface";
+const char *kKey = "accent-color";
+
+}
+
+Theme::Theme(const QString &gsettings, QObject *parent)
     : QObject(parent),
-      m_directory(directory.isEmpty() ? defaultDirectory() : directory) {
-    m_debounce.setSingleShot(true);
-    m_debounce.setInterval(80);
-    connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this] { m_debounce.start(); });
-    connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, [this] { m_debounce.start(); });
-    connect(&m_debounce, &QTimer::timeout, this, &Theme::reload);
-
-    // Corners follow Hyprland's effective rounding, which themes and personal
-    // overrides can both set, so ask hyprctl rather than reading its config.
-    // Without Hyprland the corners stay sharp, like Omarchy's default.
-    m_hyprctl = !hyprctl.isEmpty() ? hyprctl
-              : directory.isEmpty() && !qEnvironmentVariableIsEmpty("HYPRLAND_INSTANCE_SIGNATURE")
-                  ? QStandardPaths::findExecutable("hyprctl") : QString();
-    m_roundingTimeout.setSingleShot(true);
-    m_roundingTimeout.setInterval(500);
-    connect(&m_roundingTimeout, &QTimer::timeout, &m_roundingProcess, &QProcess::kill);
-    connect(&m_roundingProcess, &QProcess::errorOccurred, this, [this] { m_roundingTimeout.stop(); });
-    connect(&m_roundingProcess, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
-        m_roundingTimeout.stop();
-        const auto value = QJsonDocument::fromJson(m_roundingProcess.readAllStandardOutput()).object().value("int");
-        if (code != 0 || status != QProcess::NormalExit || !value.isDouble() || value.toInt(-1) < 0)
-            return;
-        if (value.toInt() != m_radius) {
-            m_radius = value.toInt();
-            emit changed();
+      m_gsettings(gsettings.isEmpty() ? findGsettings() : gsettings),
+      m_accent(readAccent(m_gsettings)) {
+    if (m_gsettings.isEmpty())
+        return;
+    // gsettings prints "accent-color: 'teal'" each time the accent changes.
+    connect(&m_monitor, &QProcess::readyReadStandardOutput, this, [this] {
+        while (m_monitor.canReadLine()) {
+            const QString line = QString::fromUtf8(m_monitor.readLine()).trimmed();
+            if (line.startsWith(QLatin1String(kKey)))
+                reload(line.section(':', 1));
         }
     });
-    m_roundingPoll.setInterval(1000);
-    connect(&m_roundingPoll, &QTimer::timeout, this, &Theme::refreshRounding);
-    if (!m_hyprctl.isEmpty())
-        m_roundingPoll.start();
-    reload();
+    m_monitor.start(m_gsettings, {"monitor", kSchema, kKey});
 }
 
 Theme::~Theme() {
-    if (m_roundingProcess.state() != QProcess::NotRunning) {
-        m_roundingProcess.kill();
-        m_roundingProcess.waitForFinished(1000);
+    if (m_monitor.state() != QProcess::NotRunning) {
+        m_monitor.kill();
+        m_monitor.waitForFinished(1000);
     }
 }
 
-void Theme::refreshRounding() {
-    if (m_hyprctl.isEmpty() || m_roundingProcess.state() != QProcess::NotRunning)
-        return;
-    m_roundingProcess.start(m_hyprctl, {"-j", "getoption", "decoration:rounding"});
-    m_roundingTimeout.start();
+QString Theme::findGsettings() {
+    return QStandardPaths::findExecutable("gsettings");
 }
 
-QString Theme::defaultDirectory() {
-    return QDir::homePath() + "/.local/state/omarchy/current";
+QStringList Theme::accentNames() {
+    QStringList names;
+    for (const Accent &a : kAccents)
+        names << a.name;
+    return names;
 }
 
-QString Theme::readLightColor(const QString &themeDirectory) {
-    QFile file(themeDirectory + "/theme/keyboard.rgb");
-    if (file.open(QIODevice::ReadOnly)) {
-        static const QRegularExpression hex("^#?([0-9a-fA-F]{6})$");
-        const auto match = hex.match(QString::fromUtf8(file.readLine()).trimmed());
-        if (match.hasMatch())
-            return "#" + match.captured(1).toLower();
-    }
-    return readAccent(themeDirectory + "/theme/colors.toml");
-}
-
-// The theme's named hues, in the order a color picker reads well, for presets
-// that always belong to the current theme.
-QStringList Theme::readPalette(const QString &path) {
+QStringList Theme::accentPalette() {
     QStringList colors;
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly))
-        return colors;
-    const QString text = QString::fromUtf8(file.readAll());
-    for (const char *name : {"red", "orange", "yellow", "green", "cyan", "blue", "magenta", "bright_foreground"}) {
-        const QRegularExpression expression(QString(R"re(^\s*%1\s*=\s*["'](#[0-9a-fA-F]{6})["'])re").arg(name),
-                                            QRegularExpression::MultilineOption);
-        const auto match = expression.match(text);
-        if (match.hasMatch() && !colors.contains(match.captured(1).toLower()))
-            colors << match.captured(1).toLower();
-    }
+    for (const Accent &a : kAccents)
+        colors << a.color;
     return colors;
 }
 
-QString Theme::readAccent(const QString &path) {
-    QFile file(path);
-    if (file.open(QIODevice::ReadOnly)) {
-        const QRegularExpression expression(R"re(^\s*accent\s*=\s*["'](#[0-9a-fA-F]{6})["'])re",
-                                            QRegularExpression::MultilineOption);
-        const auto match = expression.match(QString::fromUtf8(file.readAll()));
-        if (match.hasMatch())
-            return match.captured(1);
-    }
-    return "#FFD60A";
+QString Theme::accentColor(const QString &name) {
+    QString bare = name.trimmed();
+    bare.remove('\'');
+    for (const Accent &a : kAccents)
+        if (bare == QLatin1String(a.name))
+            return a.color;
+    return kDefaultAccent;
 }
 
-// Black or white, whichever reads on the accent (WCAG relative luminance).
-QString Theme::accentForeground() const {
-    const QColor c(m_accent);
-    auto linear = [](double v) { return v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4); };
-    const double luminance = .2126 * linear(c.redF()) + .7152 * linear(c.greenF()) + .0722 * linear(c.blueF());
-    return luminance > .179 ? "black" : "white";
+QString Theme::readAccent(const QString &gsettings) {
+    const QString program = gsettings.isEmpty() ? findGsettings() : gsettings;
+    if (program.isEmpty())
+        return kDefaultAccent;
+    QProcess process;
+    process.start(program, {"get", kSchema, kKey});
+    if (!process.waitForFinished(3000) || process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0)
+        return kDefaultAccent;
+    return accentColor(QString::fromUtf8(process.readAllStandardOutput()));
 }
 
-void Theme::reload() {
-    refreshRounding();
-    const auto paths = m_watcher.files() + m_watcher.directories();
-    if (!paths.isEmpty())
-        m_watcher.removePaths(paths);
-
-    // A theme switch replaces symlinks and files, so watch the parents too and
-    // re-arm after every change. Watching the nearest existing ancestor means
-    // installing Omarchy later works without restarting the app.
-    QString ancestor = m_directory;
-    while (!QFileInfo::exists(ancestor) && ancestor != "/")
-        ancestor = QFileInfo(ancestor).absolutePath();
-    QStringList candidates{ancestor, QFileInfo(ancestor).absolutePath(), m_directory,
-                           m_directory + "/theme", m_directory + "/theme/colors.toml",
-                           m_directory + "/theme/keyboard.rgb"};
-    candidates.removeDuplicates();
-    for (const auto &path : candidates)
-        if (QFileInfo::exists(path))
-            m_watcher.addPath(path);
-
-    const auto accent = readAccent(m_directory + "/theme/colors.toml");
-    const auto lightColor = readLightColor(m_directory);
-    const auto palette = readPalette(m_directory + "/theme/colors.toml");
-    if (accent != m_accent || lightColor != m_lightColor || palette != m_palette) {
+void Theme::reload(const QString &name) {
+    const QString accent = accentColor(name);
+    if (accent != m_accent) {
         m_accent = accent;
-        m_lightColor = lightColor;
-        m_palette = palette;
         emit changed();
     }
 }

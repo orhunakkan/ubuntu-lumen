@@ -1,0 +1,38 @@
+#!/bin/bash
+# Keeps the lights in step with the session, for `lumen sync on`:
+#
+# - At login: the devices lose their lighting when they lose power, so put the
+#   saved state back.
+# - After suspend: the RGB Fusion controller wakes on its own default lighting
+#   and accepts writes without showing them until it's initialized again.
+# - When the accent color changes in Settings > Appearance: recolor the
+#   devices that follow it.
+
+restore() {
+  # USB devices take a moment to come back; try a few times.
+  for _ in 1 2 3 4 5; do
+    sleep 2
+    lumen apply --init --quiet && return
+  done
+}
+
+gsettings monitor org.gnome.desktop.interface accent-color |
+  while IFS= read -r _; do
+    lumen apply --if-following --quiet
+  done &
+
+# A plain signal subscription, which the system bus allows any user (unlike
+# dbus-monitor, which needs monitoring rights).
+gdbus monitor --system --dest org.freedesktop.login1 --object-path /org/freedesktop/login1 |
+  while IFS= read -r line; do
+    # PrepareForSleep (true,) fires going down, (false,) on the way back up.
+    [[ $line == *"Manager.PrepareForSleep (false,)"* ]] || continue
+    restore
+  done &
+
+restore
+
+# Both watchers run for the whole session. If one stops, exit, and systemd
+# starts the service again.
+wait -n
+exit 1

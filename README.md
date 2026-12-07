@@ -2,16 +2,15 @@
 
 ![Lumen](docs/screenshot.png)
 
-Lumen controls RGB lighting on Linux from one small app: a motherboard LED
+Lumen controls RGB lighting on Ubuntu from one small app: a motherboard LED
 strip, a Logitech keyboard, and a Logitech microphone. It also shows the
-battery of wireless devices such as a Logitech mouse, in the window and the
-Omarchy bar, and warns before it runs out. It has a window, a
-command line, and Omarchy hooks. The lights follow the Omarchy theme: switch
-themes and they change with it, and they come back after a reboot.
+battery of wireless devices such as a Logitech mouse, and warns before it runs
+out. It has a window and a command line. The lights can follow Ubuntu's
+accent color: pick another one in Settings and they change with it. They come
+back by themselves after login and after suspend.
 
-It is built the way Omarchy's own apps are: C++ and Qt Quick, one binary,
-keyboard first, and installed as an Arch package so it shows up in the app
-launcher.
+It's C++ and Qt Quick, one binary, keyboard first, and installs as a Debian
+package, so it shows up in the app grid.
 
 ## Contents
 
@@ -21,9 +20,9 @@ launcher.
 - [Using the window](#using-the-window)
 - [Using the command line](#using-the-command-line)
 - [Effects](#effects)
-- [Following the theme](#following-the-theme)
+- [Following the accent color](#following-the-accent-color)
+- [After login and suspend](#after-login-and-suspend)
 - [Mouse battery](#mouse-battery)
-- [After a reboot](#after-a-reboot)
 - [How it works](#how-it-works)
 - [Files](#files)
 - [Troubleshooting](#troubleshooting)
@@ -55,82 +54,79 @@ Superlight 2, have nothing to control.
   ripple. A device that lacks the chosen effect shows the nearest one it has.
 - **On and off** for any device, keeping the last setting for when it's turned
   back on.
-- **Color** from a hue strip, the current theme's palette, a hex value, or a
-  name like `teal`.
+- **Color** from a hue strip, Ubuntu's accent colors, a hex value, or a name
+  like `teal`.
 - **Speed and brightness** for every device.
-- **Follow the theme:** use the Omarchy theme's lighting color and change with
-  it.
-- **Restore after boot**, since the devices forget their colors when power is
-  lost.
+- **Follow the accent color** set in Settings › Appearance, and change with it.
+- **Restore after login and suspend**, since the devices forget their colors
+  when power is lost.
 - **Keyboard driven:** every control has a shortcut, and `?` lists them.
-- **Mouse battery** in the window and the Omarchy bar, with a notification
-  when it's low.
+- **Mouse battery** in the window, with a notification when it's low.
 - **Scriptable:** every command takes `--json` and exits 1 with the reason on
   stderr when something fails.
-- **No root:** udev rules from liquidctl and Solaar give the desktop user
-  access to the devices.
+- **No root:** udev rules give the logged-in user access to the devices.
 
 ## Install
 
-Lumen is built for [Omarchy](https://omarchy.org) (Arch Linux with Hyprland),
-but runs anywhere Qt 6 does. The theme and hook features need Omarchy.
+Lumen is built and tested on Ubuntu 26.04 LTS with GNOME. Other recent
+releases with Qt 6.6 or newer should work.
 
-### 1. Dependencies
-
-```sh
-omarchy pkg add liquidctl solaar      # or: sudo pacman -S liquidctl solaar
-```
-
-- **liquidctl** drives the motherboard controller. Its udev rule
-  (`71-liquidctl.rules`) gives the logged-in user access to it.
-- **Solaar** is only needed for its udev rule
-  (`42-logitech-unify-permissions.rules`), which gives the logged-in user
-  access to Logitech devices. Lumen doesn't run Solaar, and Solaar doesn't
-  start at login.
-
-The battery features also use `libnotify` (`notify-send`) and `jq`. Building
-needs `qt6-base`, `qt6-declarative`, `qt6-wayland`, `gcc` and `make`. Omarchy
-already includes all of these.
-
-### 2. Build and install
+### 1. Build and install
 
 ```sh
-git clone https://github.com/orhunakkan/lumen.git
-cd lumen
-bin/install          # builds the package and installs it with makepkg -fsi
+sudo apt install qt6-base-dev qt6-declarative-dev   # to build
+git clone https://github.com/orhunakkan/ubuntu-lumen.git
+cd ubuntu-lumen
+bin/install
 ```
 
-Lumen now appears in the app launcher (`Super + Space`), and `lumen` is on
-your `PATH`.
+`bin/install` builds a `.deb` and installs it with `apt`, which also pulls in
+what Lumen needs to run: the Qt Quick modules, `liquidctl`, `libnotify-bin`
+and `libglib2.0-bin`.
 
-### 3. Hooks (Omarchy)
+Lumen now appears in the app grid, and `lumen` is on your `PATH`.
+
+The package brings two udev rules, so nothing runs as root:
+
+- **liquidctl's** (`71-liquidctl.rules`) gives the logged-in user the
+  motherboard controller.
+- **Lumen's own** (`70-lumen.rules`) gives the logged-in user the HID++
+  interfaces of the G515 and the Yeti Orb. Solaar isn't needed.
+
+Installing applies both to the devices already plugged in.
+
+### 2. Keep the lights in sync
 
 ```sh
-lumen hooks install
+lumen sync on
 ```
 
-This adds two scripts to Omarchy's hook directories:
+This turns on a user service, `lumen-sync.service`. It puts the lighting
+back at login and after suspend, and recolors the lights that follow the
+accent color when you pick another one. `lumen sync off` turns it off. See
+[After login and suspend](#after-login-and-suspend).
 
-| Hook | Runs | Does |
-| --- | --- | --- |
-| `~/.config/omarchy/hooks/theme-set.d/50-lumen` | After every theme change | `lumen apply --if-following` |
-| `~/.config/omarchy/hooks/post-boot.d/50-lumen` | About 2 seconds after the desktop starts | `lumen apply --init` |
-
-`lumen hooks uninstall` removes them. Both scripts do nothing if Lumen has
-been uninstalled.
-
-### 4. Battery alerts and bar widget (optional)
+### 3. Battery alerts (optional)
 
 ```sh
 lumen battery alerts on   # notify when the mouse battery is low
-lumen battery bar on      # show it in the Omarchy bar
 ```
 
 See [Mouse battery](#mouse-battery).
 
+### Uninstall
+
+```sh
+lumen sync off
+lumen battery alerts off
+sudo apt remove lumen
+```
+
+Your settings stay in `~/.config/lumen/`.
+
 ## Using the window
 
-Open it from the launcher, or with `lumen open`.
+Open it from the app grid, or with `lumen open`.
 
 - **Device tabs** (All, Motherboard, Keyboard, Microphone) choose which lights
   the controls change. All changes every device at once and shows the
@@ -139,10 +135,11 @@ Open it from the launcher, or with `lumen open`.
 - **The power switch** turns the chosen lights on or off.
 - **The preview** shows the color at its brightness, moving the way the effect
   moves.
-- **Follow theme** uses the theme's lighting color, shown in the dot beside it.
-- **Color:** click or drag on the hue strip, click a swatch from the theme's
-  palette, or type a hex value and press Enter. Picking a color turns Follow
-  theme off.
+- **Follow accent color** uses Ubuntu's accent color, shown in the dot beside
+  it.
+- **Color:** click or drag on the hue strip, click one of Ubuntu's accent
+  colors or white, or type a hex value and press Enter. Picking a color turns
+  Follow accent color off.
 - **Effect, speed and brightness** apply right away. Dragging a slider or the
   hue strip updates the lights as you move.
 
@@ -154,7 +151,7 @@ wrong.
 | Key | Action |
 | --- | --- |
 | Space | Turn the lights on or off |
-| T | Follow the theme's color |
+| A | Follow the accent color |
 | `[` `]` | Previous or next device |
 | 1 – 7 | Pick an effect, in the order shown |
 | ← → | Brightness down or up |
@@ -178,16 +175,14 @@ lumen <command> [--device board|keyboard|mic] [options]
 | `lumen mode pulse --speed faster` | An effect and its speed together |
 | `lumen speed slower` | `slowest`, `slower`, `normal`, `faster`, `fastest`, `ludicrous` |
 | `lumen brightness 40` | Dim the lights, 0–100 |
-| `lumen theme on` / `off` | Follow the theme's color, or keep your own |
+| `lumen accent on` / `off` | Follow Ubuntu's accent color, or keep your own |
 | `lumen apply` | Put the saved state back on the devices |
 | `lumen apply --init` | The same, initializing the motherboard controller first |
 | `lumen release` | Hand Logitech lighting back to the device firmware |
-| `lumen hooks install` / `uninstall` | Add or remove the Omarchy hooks |
+| `lumen sync on` / `off` | Restore the lights after login and suspend, and follow accent changes |
 | `lumen battery` | Show wireless device batteries |
-| `lumen battery --bar` | The same, as JSON for an Omarchy bar module |
 | `lumen battery check` | Notify if a battery just went low (what the alert timer runs) |
 | `lumen battery alerts on` / `off` | Turn low-battery notifications on or off |
-| `lumen battery bar on` / `off` | Add the battery to the Omarchy bar, or take it off |
 | `lumen help` | Show usage |
 
 **Choosing devices.** Without `--device`, a command changes every device.
@@ -207,20 +202,17 @@ input is rejected before anything is saved.
 
 ```console
 $ lumen status
-Motherboard: fixed #7aa2f7 (theme), brightness 100%
-Keyboard:    pulse (for flash) #7aa2f7, speed normal, brightness 100%
+Motherboard: fixed #0073e5 (accent), brightness 100%
+Keyboard:    pulse (for flash) #0073e5, speed normal, brightness 100%
 Microphone:  not connected
 
 $ lumen status --json --device keyboard
-{"devices":{"keyboard":{"brightness":100,"color":"#7aa2f7","connected":true,"effectiveMode":"pulse","followTheme":true,"mode":"flash","on":true,"speed":"normal"}},"ok":true,"themeColor":"#7aa2f7"}
+{"devices":{"keyboard":{"brightness":100,"color":"#0073e5","connected":true,"effectiveMode":"pulse","followTheme":true,"mode":"flash","on":true,"speed":"normal"}},"ok":true,"themeColor":"#0073e5"}
 ```
 
-**Keybindings.** Commands work well from Hyprland bindings, for example in
-`~/.config/hypr/bindings.lua`:
-
-```lua
-o.bind("SUPER + CTRL + L", "Toggle lights", "lumen toggle --quiet")
-```
+**Keyboard shortcuts.** Commands work well as GNOME custom shortcuts: in
+Settings › Keyboard › View and Customize Shortcuts › Custom Shortcuts, add one
+with the command `lumen toggle --quiet` and a key such as Super+Ctrl+L.
 
 ## Effects
 
@@ -248,36 +240,45 @@ saved, so picking it on All doesn't lose it on the devices that have it.
 Mode names are forgiving: `static`, `solid`, `breathing`, `cycle` and
 `rainbow` work too.
 
-## Following the theme
+## Following the accent color
 
-While Follow theme is on, a device shows the theme's lighting color:
+While Follow accent color is on, a device shows Ubuntu's accent color, the
+one picked in Settings › Appearance (`org.gnome.desktop.interface
+accent-color`), in the shade Ubuntu's Yaru theme gives it:
 
-1. the theme's `keyboard.rgb`, when it ships one (Tokyo Night's is magenta,
-   `ff00ff`);
-2. otherwise the theme's `accent` from `colors.toml`.
+| Accent | Color | Accent | Color |
+| --- | --- | --- | --- |
+| Red | `#da3450` | Blue | `#0073e5` |
+| Orange (default) | `#e95420` | Purple | `#7764d8` |
+| Yellow | `#a86800` | Pink | `#b34cb3` |
+| Green | `#4b8501` | Brown | `#927050` |
+| Teal | `#308280` | Slate | `#657b69` |
 
-Both come from `~/.local/state/omarchy/current/theme/`. On a theme change the
-`theme-set` hook recolors every device that is on and following the theme,
-with an effect that shows a color. Lights you turned off stay off, and
-devices with their own color are left alone.
+When you pick another accent, `lumen sync` recolors every device that is on
+and following the accent, with an effect that shows a color. Lights you
+turned off stay off, and devices with their own color are left alone.
 
-The window follows the theme too: its accent, its palette swatches and its
-corner rounding all match the current theme, live.
+The window follows the accent too: its controls take the accent color live,
+and the swatches under Color are Ubuntu's ten accents.
 
-## After a reboot
+## After login and suspend
 
 The devices lose their lighting when they lose power, and fall back to their
-own default lighting. The `post-boot` hook runs `lumen apply --init` once the
-desktop starts, which initializes the motherboard controller and puts every
-device's saved state back. Expect the default lighting for a few seconds
-during boot.
+own default lighting. Suspend does the same to the motherboard controller: it
+wakes on its own default lighting and quietly ignores writes until it's
+initialized again.
 
-Suspend does the same to the motherboard controller: it wakes on its own
-default lighting and quietly ignores writes until it's initialized again.
-Omarchy has no resume hook, so the package ships a user service,
-`lumen-resume.service`, that watches logind's `PrepareForSleep` signal and
-runs `lumen apply --init` when the machine wakes. `lumen hooks install`
-enables it and `lumen hooks uninstall` disables it.
+`lumen sync on` enables a user service, `lumen-sync.service`, that starts with
+the desktop session and:
+
+- runs `lumen apply --init` at login, which initializes the motherboard
+  controller and puts every device's saved state back;
+- watches logind's `PrepareForSleep` signal and does the same when the
+  machine wakes;
+- watches the accent color and runs `lumen apply --if-following` when it
+  changes.
+
+Expect the default lighting for a few seconds after login and after waking.
 
 A device that's unplugged and plugged back in also returns to its own lighting
 until the next `lumen apply` or change from Lumen.
@@ -288,7 +289,7 @@ Logitech's kernel driver reports the battery of each paired wireless device
 in `/sys/class/power_supply/hidpp_battery_N`. Lumen reads that, so it needs
 no access to the device and sends it nothing. Any device with a battery shows
 up: today a PRO X Superlight 2 mouse, tomorrow a wireless keyboard or headset.
-A laptop's own battery is left to Omarchy.
+A laptop's own battery is left to GNOME.
 
 ```console
 $ lumen battery
@@ -305,20 +306,6 @@ refreshed every 30 seconds:
 | 10% and below | Red | Charge it now |
 | Charging | Accent color | Charging |
 | Asleep or off | Empty | Not connected |
-
-**In the Omarchy bar**, `lumen battery bar on` adds a command module to
-`~/.config/omarchy/shell.json`, just before the Bluetooth icon:
-
-```json
-{ "id": "lumen.battery", "type": "command", "exec": "lumen battery --bar",
-  "interval": 60, "tooltip": "Mouse battery", "onClick": "lumen open" }
-```
-
-It shows a mouse icon and the percentage (a charging icon while charging),
-turns the accent color at 20% and below, opens Lumen when clicked, and hides
-while the mouse sleeps. The edit goes through `jq`, so the rest of the file
-keeps its order and formatting, and `lumen battery bar off` takes it out
-again, leaving the file as it was.
 
 **Notifications.** `lumen battery alerts on` enables a systemd user timer
 (`lumen-battery.timer`, shipped with the package) that runs
@@ -337,13 +324,13 @@ sleeping mouse doesn't do; the last known level stays until it wakes.
             ┌───────────── lumen ─────────────┐
  window ───▶│ Lighting: saved state per device │──▶ liquidctl ──▶ RGB Fusion 2.0 (USB HID)
  CLI ──────▶│ ~/.config/lumen/state.json       │
- hooks ────▶│                                  │──▶ HidppLight ─▶ /dev/hidrawN ─▶ G515, Yeti Orb
+ sync ─────▶│                                  │──▶ HidppLight ─▶ /dev/hidrawN ─▶ G515, Yeti Orb
             └──────────────────────────────────┘
 ```
 
 **State first.** Every change is saved before it's applied, atomically (write
-beside the file, then rename). The window, the CLI and the hooks all read the
-same file, and an open window updates when the CLI changes it.
+beside the file, then rename). The window, the CLI and `lumen sync` all read
+the same file, and an open window updates when the CLI changes it.
 
 ### Motherboard
 
@@ -410,17 +397,16 @@ the profiles that hold actuation points and rapid trigger stay untouched.
 | Path | What it is |
 | --- | --- |
 | `~/.config/lumen/state.json` | Saved state, one entry per device |
-| `~/.config/omarchy/hooks/theme-set.d/50-lumen` | Theme hook (`lumen hooks install`) |
-| `~/.config/omarchy/hooks/post-boot.d/50-lumen` | Boot hook (`lumen hooks install`) |
-| `~/.config/omarchy/shell.json` | Holds the bar module, when `lumen battery bar on` |
 | `~/.local/state/lumen/battery-alerts.json` | Which low-battery alerts were sent |
-| `/usr/lib/systemd/user/lumen-battery.{service,timer}` | The alert timer |
-| `/usr/lib/systemd/user/lumen-resume.service`, `/usr/lib/lumen/lumen-resume` | Restores the lights after suspend |
 | `/usr/bin/lumen` | The app |
-| `/usr/share/applications/lumen.desktop` | Launcher entry |
+| `/usr/share/applications/lumen.desktop` | App grid entry |
+| `/usr/lib/systemd/user/lumen-sync.service`, `/usr/lib/lumen/lumen-sync` | Restores the lights and follows the accent (`lumen sync on`) |
+| `/usr/lib/systemd/user/lumen-battery.{service,timer}` | The alert timer (`lumen battery alerts on`) |
+| `/usr/lib/udev/rules.d/70-lumen.rules` | Gives the logged-in user the Logitech devices |
 
-The state file looks like this. Version 0.1 saved a single flat object for the
-motherboard; Lumen reads that too and starts every device from it.
+The state file looks like this; `followTheme` is Follow accent color. Version
+0.1 saved a single flat object for the motherboard; Lumen reads that too and
+starts every device from it.
 
 ```json
 {
@@ -434,7 +420,7 @@ motherboard; Lumen reads that too and starts every device from it.
 
 ## Troubleshooting
 
-**"liquidctl isn't installed"**: install it with `omarchy pkg add liquidctl`.
+**"liquidctl isn't installed"**: install it with `sudo apt install liquidctl`.
 
 **"No Gigabyte RGB Fusion controller was found on USB"**: check that
 `liquidctl list` shows "Gigabyte RGB Fusion 2.0 5702 Controller". Other
@@ -442,18 +428,29 @@ Gigabyte boards may use a different controller (`8297`), which liquidctl also
 supports but Lumen hasn't been tested with.
 
 **"No permission…"**: the udev rule hasn't applied to the device yet. Unplug
-and replug it, or reboot. For Logitech devices, make sure Solaar is installed.
-`ls -l /dev/hidraw*` should show `crw-rw----+` (the `+` is the user's access).
+and replug it, or apply the rules right away:
+
+```sh
+sudo udevadm trigger --subsystem-match=hidraw --action=change
+sudo udevadm trigger --subsystem-match=usb --attr-match=idVendor=048d
+```
+
+`ls -l /dev/hidraw*` should show `crw-rw----+` for the devices (the `+` is
+the user's access).
 
 **A Logitech device shows "not connected"**: Lumen looks for its HID name
 (`G515`, `Yeti Orb`). Check that it's in
 `grep HID_NAME /sys/class/hidraw/*/device/uevent`.
 
-**Lights are back to default after sleep or replugging**: run
+**Lights are back to default after login, sleep or replugging**: run
 `lumen apply --init`. A device that loses power forgets its lighting. After
-suspend this should happen by itself; check that
-`systemctl --user status lumen-resume.service` is active, and run
-`lumen hooks install` if it isn't.
+login and suspend this should happen by itself; check that
+`systemctl --user status lumen-sync.service` is active, and run
+`lumen sync on` if it isn't. `journalctl --user -u lumen-sync` shows what it
+did.
+
+**The lights don't follow the accent color**: check that Follow accent color
+is on (`lumen status` says `(accent)`) and that `lumen sync` is on.
 
 **The keyboard backlight doesn't dim when idle**: under software control, the
 keyboard's own idle dimming is off. `lumen release` restores it, and the
@@ -467,33 +464,36 @@ connection, and every failure prints its reason on stderr.
 ```sh
 bin/build    # qmake6 + make into build/lumen
 bin/test     # Qt Test, offscreen
-bin/install  # makepkg -fsi from pkgbuild/
+bin/package  # build/lumen_<version>_<arch>.deb
+bin/install  # bin/package, then sudo apt install it
 ```
 
-The tests run offscreen against a fake `liquidctl` script, a fake
-`notify-send`, and fake sysfs trees (`LUMEN_HIDRAW_ROOT`,
-`LUMEN_POWER_SUPPLY_ROOT`), so they never touch real devices or your
-settings. They
-cover state, migration, effect fallbacks, liquidctl arguments and retries,
-HID++ descriptor matching and parameter layouts, batteries and alerts, the bar
-module edit, the CLI, the hooks, the theme and the translator.
+Building needs `qt6-base-dev`, `qt6-declarative-dev`, `g++`, `make` and
+`dpkg-dev`. The version lives in `lumen.pro`.
+
+The tests run offscreen against a fake `liquidctl` script, a fake `gsettings`,
+a fake `notify-send`, and fake sysfs trees (`LUMEN_HIDRAW_ROOT`,
+`LUMEN_POWER_SUPPLY_ROOT`), so they never touch real devices or your desktop
+settings. They cover state, migration, effect fallbacks, liquidctl arguments
+and retries, HID++ descriptor matching and parameter layouts, batteries and
+alerts, the CLI, the accent color and the translator.
 
 ### Layout
 
 ```text
 lumen.pro             qmake project
-bin/                  build, test, install
+bin/                  build, test, package, install
 src/main.cpp          `lumen open` starts the window; anything else is a command
 src/cli.{h,cpp}       the command line and the hook scripts
 src/lighting.{h,cpp}  device catalog, saved state, applying it to each device
 src/hidpp.{h,cpp}     HID++ 2.0 and RGB EFFECTS (0x8071) over hidraw
 src/battery.{h,cpp}   wireless device batteries from /sys/class/power_supply
-src/theme.{h,cpp}     follows the Omarchy theme: accent, lighting color, palette, rounding
-src/translator.{h,cpp} follows the Omarchy language
+src/theme.{h,cpp}     follows Ubuntu's accent color through gsettings
+src/translator.{h,cpp} follows the system language
 src/*.qml             the window
 src/i18n/             translations (English only so far; strings use qsTr)
 tests/                Qt Test suite
-pkgbuild/             PKGBUILD, .desktop entry, icon
+packaging/            .desktop entry, icon, udev rule, systemd user units, postinst
 ```
 
 C++ owns the state and every write to a device; QML owns layout and keys.
@@ -505,9 +505,10 @@ For a Logitech device with RGB EFFECTS (`0x8071`), in `src/lighting.cpp`:
 1. Add an id to `kDevices`, and its HID name to `kHidNames`.
 2. Give it a name in `deviceName()` and its effects in `deviceModes()`.
 3. Add it to `isLogitech()` in `src/lighting.h`.
+4. Add its USB product ID to `packaging/70-lumen.rules`.
 
-To see what a device offers, `solaar show` lists its HID++ features, if Solaar
-recognizes the device.
+To see what a device offers, `solaar show` (`sudo apt install solaar`) lists
+its HID++ features, if Solaar recognizes the device.
 
 ## Credits and license
 
@@ -517,5 +518,5 @@ MIT; see [LICENSE](LICENSE).
   used as a reference only. No Solaar code is included.
 - [liquidctl](https://github.com/liquidctl/liquidctl) drives the motherboard
   controller.
-- The theme and language following and the project layout follow Omarchy's
-  apps (Omacut, Monologue) by David Heinemeier Hansson, under the MIT license.
+- The translation catalogs, their plural rules, and the project layout follow
+  Omacut and Monologue by David Heinemeier Hansson, under the MIT license.

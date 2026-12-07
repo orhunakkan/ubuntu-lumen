@@ -63,7 +63,7 @@ ApplicationWindow {
         onActivated: win.helpVisible ? win.helpVisible = false : Qt.quit()
     }
     Shortcut { sequence: "Space"; context: Qt.ApplicationShortcut; onActivated: lighting.toggle() }
-    Shortcut { sequence: "T"; context: Qt.ApplicationShortcut; onActivated: lighting.followTheme = !lighting.followTheme }
+    Shortcut { sequence: "A"; context: Qt.ApplicationShortcut; onActivated: lighting.followTheme = !lighting.followTheme }
     Shortcut { sequence: "1"; context: Qt.ApplicationShortcut; onActivated: win.pickMode(0) }
     Shortcut { sequence: "2"; context: Qt.ApplicationShortcut; onActivated: win.pickMode(1) }
     Shortcut { sequence: "3"; context: Qt.ApplicationShortcut; onActivated: win.pickMode(2) }
@@ -78,8 +78,8 @@ ApplicationWindow {
     Shortcut { sequence: "Down"; context: Qt.ApplicationShortcut; onActivated: win.stepSpeed(-1) }
     Shortcut { sequence: "Up"; context: Qt.ApplicationShortcut; onActivated: win.stepSpeed(1) }
 
-    // Right-to-left languages mirror the window; the Translator sets the
-    // application's layout direction.
+    // Right-to-left languages mirror the window; main.cpp sets the
+    // application's layout direction from the system language.
     Item {
         anchors.fill: parent
         LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
@@ -189,13 +189,13 @@ ApplicationWindow {
                     ColumnLayout {
                         spacing: 0
                         Layout.fillWidth: true
-                        Label { text: qsTr("Follow theme"); font.pixelSize: 15 }
+                        Label { text: qsTr("Follow accent color"); font.pixelSize: 15 }
                         Label {
                             Layout.fillWidth: true
                             wrapMode: Text.WordWrap
                             opacity: 0.6
                             font.pixelSize: 12
-                            text: qsTr("Use the Omarchy theme's color, and change with it")
+                            text: qsTr("Use Ubuntu's accent color, and change with it")
                         }
                     }
                     Switch {
@@ -231,7 +231,8 @@ ApplicationWindow {
                                 model: theme.palette.concat(["#ffffff"])
                                 delegate: Rectangle {
                                     required property string modelData
-                                    width: 28; height: 28
+                                    // Small enough that Ubuntu's ten accents and white share a row.
+                                    width: 24; height: 24
                                     radius: Math.min(4, theme.radius)
                                     color: modelData
                                     border.width: lighting.baseColor === modelData ? 2 : 1

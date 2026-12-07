@@ -1,0 +1,53 @@
+#!/bin/sh
+# Builds Lumen and packs it as a .deb in build/, printing the package's path.
+set -eu
+
+ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+"$ROOT/bin/build" >&2
+
+VERSION="$(sed -n 's/^VERSION *= *//p' "$ROOT/lumen.pro")"
+ARCH="$(dpkg --print-architecture)"
+STAGE="$ROOT/build/deb"
+DEB="$ROOT/build/lumen_${VERSION}_${ARCH}.deb"
+
+rm -rf "$STAGE"
+install -Dm755 "$ROOT/build/lumen" "$STAGE/usr/bin/lumen"
+install -Dm644 "$ROOT/packaging/lumen.desktop" "$STAGE/usr/share/applications/lumen.desktop"
+install -Dm644 "$ROOT/packaging/lumen.svg" "$STAGE/usr/share/icons/hicolor/scalable/apps/lumen.svg"
+install -Dm644 "$ROOT/packaging/70-lumen.rules" "$STAGE/usr/lib/udev/rules.d/70-lumen.rules"
+install -Dm755 "$ROOT/packaging/lumen-sync" "$STAGE/usr/lib/lumen/lumen-sync"
+for unit in lumen-sync.service lumen-battery.service lumen-battery.timer; do
+    install -Dm644 "$ROOT/packaging/$unit" "$STAGE/usr/lib/systemd/user/$unit"
+done
+install -Dm644 "$ROOT/LICENSE" "$STAGE/usr/share/doc/lumen/copyright"
+install -Dm755 "$ROOT/packaging/postinst" "$STAGE/DEBIAN/postinst"
+
+# The Qt libraries the binary links, as dpkg-shlibdeps finds them, plus what
+# it loads or runs at runtime: the QML modules, the Wayland platform plugin,
+# liquidctl, and the tools behind notifications, sync, and the accent color.
+SHLIBS="$(cd "$ROOT/build" && mkdir -p debian && touch debian/control &&
+          dpkg-shlibdeps -O "$STAGE/usr/bin/lumen" 2>/dev/null | sed -n 's/^shlibs:Depends=//p')"
+RUNTIME="qml6-module-qtquick, qml6-module-qtquick-controls, qml6-module-qtquick-layouts,
+ qml6-module-qtquick-templates, qml6-module-qtquick-window, qml6-module-qtqml-workerscript,
+ qt6-wayland, liquidctl, libnotify-bin, libglib2.0-bin, udev"
+
+cat > "$STAGE/DEBIAN/control" <<CONTROL
+Package: lumen
+Version: $VERSION
+Architecture: $ARCH
+Maintainer: Orhun Akkan <70279053+orhunakkan@users.noreply.github.com>
+Section: utils
+Priority: optional
+Homepage: https://github.com/orhunakkan/ubuntu-lumen
+Depends: $SHLIBS,
+ $RUNTIME
+Description: RGB lighting for a Gigabyte motherboard and Logitech devices
+ Lumen controls the lighting of a Gigabyte RGB Fusion 2.0 motherboard strip,
+ a Logitech G515 RAPID TKL keyboard, and a Logitech Yeti Orb microphone, from
+ one window or the command line. The lights can follow Ubuntu's accent color,
+ and come back after login and suspend. It also shows the battery of wireless
+ Logitech devices and warns when it runs low.
+CONTROL
+
+dpkg-deb --root-owner-group --build "$STAGE" "$DEB" >&2
+echo "$DEB"

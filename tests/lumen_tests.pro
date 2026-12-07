@@ -2,6 +2,7 @@ QT += core gui quick quickcontrols2 testlib
 CONFIG += c++20 testcase
 TARGET = lumen_tests
 TEMPLATE = app
+DEFINES += LUMEN_VERSION=\\\"test\\\"
 
 INCLUDEPATH += ../src
 
