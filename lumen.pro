@@ -3,7 +3,7 @@ QT += core gui qml quick quickcontrols2
 CONFIG += c++20 release
 TARGET = lumen
 TEMPLATE = app
-VERSION = 0.4.0
+VERSION = 0.4.1
 DEFINES += LUMEN_VERSION=\\\"$$VERSION\\\"
 
 HEADERS += \
