@@ -518,5 +518,6 @@ MIT; see [LICENSE](LICENSE).
   used as a reference only. No Solaar code is included.
 - [liquidctl](https://github.com/liquidctl/liquidctl) drives the motherboard
   controller.
-- The translation catalogs, their plural rules, and the project layout follow
-  Omacut and Monologue by David Heinemeier Hansson, under the MIT license.
+- Theme watching, language following, the translation catalogs and their
+  plural rules, and the project layout follow Omacut and Monologue,
+  Copyright (c) David Heinemeier Hansson, under the MIT license.
